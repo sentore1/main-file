@@ -91,6 +91,38 @@ class RoomBookingController extends Controller
                 $query->where('check_out_date', '<=', $request->get('date_to'));
             }
 
+            // Payment status filter (computed: paid / partial / unpaid)
+            if ($request->filled('payment_status')) {
+                switch ($request->get('payment_status')) {
+                    case 'paid':
+                        $query->whereHas('payment', function ($q) {
+                            $q->whereColumn('amount_paid', '>=', 'room_bookings.total_amount');
+                        });
+                        break;
+                    case 'partial':
+                        $query->whereHas('payment', function ($q) {
+                            $q->where('amount_paid', '>', 0)
+                              ->whereColumn('amount_paid', '<', 'room_bookings.total_amount');
+                        });
+                        break;
+                    case 'unpaid':
+                        $query->where(function ($q) {
+                            $q->doesntHave('payment')
+                              ->orWhereHas('payment', function ($pq) {
+                                  $pq->where('amount_paid', '<=', 0);
+                              });
+                        });
+                        break;
+                }
+            }
+
+            // Payment method filter (cash, card, bank_transfer, etc.)
+            if ($request->filled('payment_method')) {
+                $query->whereHas('payment', function ($q) use ($request) {
+                    $q->where('payment_method', $request->get('payment_method'));
+                });
+            }
+
             $bookings = $query->latest()->paginate(15)->withQueryString();
 
             // Calculate summary statistics for filtered results
@@ -132,6 +164,7 @@ class RoomBookingController extends Controller
                 'warehouses' => $warehouses,
                 'lateCheckouts' => $lateCheckouts,
                 'summary' => $summary,
+                'filters' => $request->only(['search', 'warehouse', 'status', 'payment_status', 'payment_method', 'date_from', 'date_to', 'date_range']),
             ]);
         }
 
@@ -1021,6 +1054,38 @@ class RoomBookingController extends Controller
                 $query->where('check_out_date', '<=', $request->get('date_to'));
             }
 
+            // Payment status filter
+            if ($request->filled('payment_status')) {
+                switch ($request->get('payment_status')) {
+                    case 'paid':
+                        $query->whereHas('payment', function ($q) {
+                            $q->whereColumn('amount_paid', '>=', 'room_bookings.total_amount');
+                        });
+                        break;
+                    case 'partial':
+                        $query->whereHas('payment', function ($q) {
+                            $q->where('amount_paid', '>', 0)
+                              ->whereColumn('amount_paid', '<', 'room_bookings.total_amount');
+                        });
+                        break;
+                    case 'unpaid':
+                        $query->where(function ($q) {
+                            $q->doesntHave('payment')
+                              ->orWhereHas('payment', function ($pq) {
+                                  $pq->where('amount_paid', '<=', 0);
+                              });
+                        });
+                        break;
+                }
+            }
+
+            // Payment method filter
+            if ($request->filled('payment_method')) {
+                $query->whereHas('payment', function ($q) use ($request) {
+                    $q->where('payment_method', $request->get('payment_method'));
+                });
+            }
+
             $bookings = $query->orderBy('check_in_date', 'desc')->get();
 
             // Calculate totals
@@ -1044,7 +1109,7 @@ class RoomBookingController extends Controller
 
             return Inertia::render('Pos/RoomBookings/Report', [
                 'bookings' => $bookings,
-                'filters' => $request->only(['search', 'warehouse', 'status', 'date_from', 'date_to', 'date_range']),
+                'filters' => $request->only(['search', 'warehouse', 'status', 'payment_status', 'payment_method', 'date_from', 'date_to', 'date_range']),
                 'totals' => [
                     'total_amount' => $totalAmount,
                     'total_paid' => $totalPaid,
@@ -1056,5 +1121,213 @@ class RoomBookingController extends Controller
         }
 
         return redirect()->back()->with('error', __('Permission denied'));
+    }
+
+    public function exportExcel(Request $request)
+    {
+        if (!Auth::user()->can('manage-room-bookings')) {
+            return redirect()->back()->with('error', __('Permission denied'));
+        }
+
+        $warehouseIds = getUserWarehouseIds();
+
+        $query = RoomBooking::with([
+            'room:id,room_number,room_type_id',
+            'room.roomType:id,name',
+            'customer:id,name,email',
+            'warehouse:id,name',
+            'payment:booking_id,amount_paid,payment_method,payment_date',
+        ])
+        ->where('created_by', creatorId())
+        ->whereIn('warehouse_id', $warehouseIds);
+
+        if ($request->filled('search')) {
+            $search = $request->get('search');
+            $query->where(function ($q) use ($search) {
+                $q->where('booking_number', 'like', "%{$search}%")
+                  ->orWhereHas('customer', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
+                  ->orWhereHas('room', fn ($rq) => $rq->where('room_number', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($request->filled('warehouse')) {
+            $query->where('warehouse_id', $request->get('warehouse'));
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->get('status'));
+        } else {
+            $query->where('status', '!=', 'cancelled');
+        }
+
+        if ($request->filled('date_range')) {
+            $dateRange = $request->get('date_range');
+            $today = Carbon::today();
+            switch ($dateRange) {
+                case 'today':
+                    $query->whereDate('check_in_date', $today);
+                    break;
+                case 'week':
+                    $query->whereBetween('check_in_date', [$today->copy()->startOfWeek(), $today->copy()->endOfWeek()]);
+                    break;
+                case 'month':
+                    $query->whereYear('check_in_date', $today->year)->whereMonth('check_in_date', $today->month);
+                    break;
+                case 'year':
+                    $query->whereYear('check_in_date', $today->year);
+                    break;
+            }
+        }
+
+        if ($request->filled('date_from')) {
+            $query->where('check_in_date', '>=', $request->get('date_from'));
+        }
+
+        if ($request->filled('date_to')) {
+            $query->where('check_out_date', '<=', $request->get('date_to'));
+        }
+
+        if ($request->filled('payment_status')) {
+            switch ($request->get('payment_status')) {
+                case 'paid':
+                    $query->whereHas('payment', fn ($q) => $q->whereColumn('amount_paid', '>=', 'room_bookings.total_amount'));
+                    break;
+                case 'partial':
+                    $query->whereHas('payment', fn ($q) => $q->where('amount_paid', '>', 0)->whereColumn('amount_paid', '<', 'room_bookings.total_amount'));
+                    break;
+                case 'unpaid':
+                    $query->where(fn ($q) => $q->doesntHave('payment')->orWhereHas('payment', fn ($pq) => $pq->where('amount_paid', '<=', 0)));
+                    break;
+            }
+        }
+
+        // Payment method filter
+        if ($request->filled('payment_method')) {
+            $query->whereHas('payment', fn ($q) => $q->where('payment_method', $request->get('payment_method')));
+        }
+
+        $bookings = $query->orderBy('check_in_date', 'desc')->get();
+
+        // Build Excel using PhpSpreadsheet
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Room Bookings');
+
+        // Header style
+        $headerStyle = [
+            'font' => ['bold' => true, 'color' => ['argb' => 'FFFFFFFF']],
+            'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['argb' => 'FF1E40AF']],
+            'alignment' => ['horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER],
+        ];
+
+        $headers = [
+            'A1' => '#',
+            'B1' => 'Booking #',
+            'C1' => 'Customer',
+            'D1' => 'Email',
+            'E1' => 'Room',
+            'F1' => 'Room Type',
+            'G1' => 'Warehouse',
+            'H1' => 'Check-In',
+            'I1' => 'Check-Out',
+            'J1' => 'Nights',
+            'K1' => 'Guests',
+            'L1' => 'Breakfast',
+            'M1' => 'Total Amount',
+            'N1' => 'Amount Paid',
+            'O1' => 'Balance',
+            'P1' => 'Payment Method',
+            'Q1' => 'Payment Date',
+            'R1' => 'Payment Status',
+            'S1' => 'Booking Status',
+            'T1' => 'Notes',
+        ];
+
+        foreach ($headers as $cell => $value) {
+            $sheet->setCellValue($cell, $value);
+            $sheet->getStyle($cell)->applyFromArray($headerStyle);
+        }
+
+        foreach (range('A', 'T') as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        $row = 2;
+        foreach ($bookings as $index => $booking) {
+            $amountPaid  = $booking->payment ? (float) $booking->payment->amount_paid : 0;
+            $totalAmount = (float) $booking->total_amount;
+            $balance     = $totalAmount - $amountPaid;
+
+            if ($amountPaid >= $totalAmount && $amountPaid > 0) {
+                $paymentStatus = 'Paid';
+            } elseif ($amountPaid > 0) {
+                $paymentStatus = 'Partial';
+            } else {
+                $paymentStatus = 'Unpaid';
+            }
+
+            $sheet->fromArray([
+                $index + 1,
+                $booking->booking_number,
+                $booking->customer?->name ?? 'Walk-in',
+                $booking->customer?->email ?? '',
+                'Room ' . $booking->room->room_number,
+                $booking->room->roomType->name ?? '',
+                $booking->warehouse->name ?? '',
+                $booking->check_in_date?->format('Y-m-d') ?? '',
+                $booking->check_out_date?->format('Y-m-d') ?? '',
+                $booking->total_nights,
+                $booking->number_of_guests,
+                $booking->includes_breakfast ? 'Yes' : 'No',
+                $totalAmount,
+                $amountPaid,
+                $balance,
+                $booking->payment ? ucwords(str_replace('_', ' ', $booking->payment->payment_method)) : '',
+                $booking->payment?->payment_date?->format('Y-m-d') ?? '',
+                $paymentStatus,
+                ucwords(str_replace('_', ' ', $booking->status)),
+                $booking->notes ?? '',
+            ], null, 'A' . $row);
+
+            $statusColor = match ($paymentStatus) {
+                'Paid'    => 'FF16A34A',
+                'Partial' => 'FFD97706',
+                'Unpaid'  => 'FFDC2626',
+                default   => 'FF6B7280',
+            };
+            $sheet->getStyle('R' . $row)->getFont()->getColor()->setARGB($statusColor);
+            $sheet->getStyle('R' . $row)->getFont()->setBold(true);
+
+            $row++;
+        }
+
+        // Totals row
+        $totalAmountSum  = $bookings->sum('total_amount');
+        $totalPaidSum    = $bookings->sum(fn ($b) => $b->payment ? (float) $b->payment->amount_paid : 0);
+        $totalBalanceSum = $totalAmountSum - $totalPaidSum;
+
+        $totalsRow = $row;
+        $sheet->setCellValue('L' . $totalsRow, 'TOTALS');
+        $sheet->setCellValue('M' . $totalsRow, $totalAmountSum);
+        $sheet->setCellValue('N' . $totalsRow, $totalPaidSum);
+        $sheet->setCellValue('O' . $totalsRow, $totalBalanceSum);
+
+        $totalsStyle = [
+            'font' => ['bold' => true],
+            'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['argb' => 'FFF1F5F9']],
+        ];
+        $sheet->getStyle('A' . $totalsRow . ':T' . $totalsRow)->applyFromArray($totalsStyle);
+
+        $sheet->getStyle('M2:O' . $totalsRow)->getNumberFormat()->setFormatCode('#,##0.00');
+
+        $filename = 'room-bookings-' . now()->format('Y-m-d') . '.xlsx';
+        $writer   = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+
+        return response()->streamDownload(function () use ($writer) {
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type'  => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'max-age=0',
+        ]);
     }
 }
