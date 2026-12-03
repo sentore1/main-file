@@ -115,6 +115,9 @@ export default function Print() {
                     <div className="w-1/2">
                         <h3 className="font-bold mb-3">{t('BILL TO')}</h3>
                         <div className="text-sm space-y-1">
+                            {invoice.company_name && (
+                                <p className="font-bold uppercase">{invoice.company_name}</p>
+                            )}
                             <p className="font-semibold">{invoice.customer?.name}</p>
                             <p>{invoice.customer?.email}</p>
                             {invoice.customer_details?.billing_address && (
@@ -213,12 +216,7 @@ export default function Print() {
                     </table>
                 </div>
 
-                <div className="flex justify-between items-end mb-4 page-break-inside-avoid">
-                    {/* Stamp Image */}
-                    <div className="w-64">
-                        <img src="/storage/media/eaststamp.png" alt="Company Stamp" style={{ width: '268px', height: '145px', objectFit: 'contain' }} />
-                    </div>
-                    
+                <div className="flex justify-end mb-4 page-break-inside-avoid">
                     {/* Summary */}
                     <div className="w-80 page-break-inside-avoid">
                         <div className="border border-gray-400 p-4 page-break-inside-avoid">

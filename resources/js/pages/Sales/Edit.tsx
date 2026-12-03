@@ -34,6 +34,7 @@ export default function Edit() {
 
     const { data, setData, put, processing, errors } = useForm({
         ...invoice,
+        company_name: invoice.company_name ?? '',
         customer_id: invoice.customer_id.toString(),
         warehouse_id: invoice.warehouse_id?.toString() || '',
         type: invoice.type || 'product',
@@ -201,6 +202,21 @@ export default function Edit() {
                                         <InputError message={errors.warehouse_id} />
                                     </div>
                                 )}
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                                <div>
+                                    <Label htmlFor="company_name">
+                                        {t('Company Name')}
+                                    </Label>
+                                    <Input
+                                        id="company_name"
+                                        value={data.company_name ?? ''}
+                                        onChange={(e) => setData('company_name', e.target.value)}
+                                        placeholder={t('e.g., LIFT-FCDO, Acme Corp...')}
+                                    />
+                                    <InputError message={errors.company_name} />
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">

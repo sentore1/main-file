@@ -4,6 +4,7 @@ export interface SalesInvoice {
     invoice_date: string;
     due_date: string;
     customer_id: number;
+    company_name?: string;
     warehouse_id?: number;
     type: 'product' | 'service';
     subtotal: number;

@@ -13,6 +13,7 @@ class SalesInvoice extends Model
         'invoice_date',
         'due_date',
         'customer_id',
+        'company_name',
         'warehouse_id',
         'subtotal',
         'tax_amount',

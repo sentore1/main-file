@@ -137,6 +137,7 @@ class SalesInvoiceController extends Controller
             $invoice->invoice_date = $request->invoice_date;
             $invoice->due_date = $request->due_date;
             $invoice->customer_id = $request->customer_id;
+            $invoice->company_name = $request->company_name;
             $invoice->warehouse_id = $request->type === 'product' ? $request->warehouse_id : null;
             $invoice->type = $request->type ?? 'product';
             $invoice->payment_terms = $request->payment_terms;
@@ -228,6 +229,7 @@ class SalesInvoiceController extends Controller
             $salesInvoice->invoice_date = $request->invoice_date;
             $salesInvoice->due_date = $request->due_date;
             $salesInvoice->customer_id = $request->customer_id;
+            $salesInvoice->company_name = $request->company_name;
             $salesInvoice->warehouse_id = $salesInvoice->type === 'product' ? $request->warehouse_id : null;
             $salesInvoice->payment_terms = $request->payment_terms;
             $salesInvoice->notes = $request->notes;
